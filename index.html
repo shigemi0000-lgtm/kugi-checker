@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>釘チェッカー MVP</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+1p:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 実地で使う計測ツール。短い言葉、迷わない手順。
+   IDEA: ホールの島端にある台番号プレートと計測ゲージ。
+   PICTURE: 撮った盤面そのものが主役。4本のマーカーで釘をはさむ。
+   COLOUR and TYPE: 白地、墨色、ランプの赤を一点。M PLUS 1p。
+   LAYOUT: 1カラム、スマホ縦持ち前提。手順1→2→3の順に下へ。 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121316);--panel:light-dark(#f3f3f1,#1c1d21);--ink:light-dark(#141414,#f1f1ee);--sub:light-dark(#5d5f63,#a4a6ab);--line:light-dark(#d9d9d5,#34363c);--red:#e4002b;--steel:light-dark(#6b7480,#9aa3ae);--ok:light-dark(#0f7a3d,#4fd18b);--warn:light-dark(#b35c00,#ffb057)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "M PLUS 1p","Hiragino Sans",sans-serif;overflow-x:clip}
+header{background:var(--ink);color:var(--bg);padding:14px max(4vw,16px)}
+header h1{margin:0;font-size:22px;line-height:1.1;font-weight:800}
+header p{margin:4px 0 0;font-size:13px;opacity:.8}
+main{max-width:760px;margin:0 auto;padding:12px max(3vw,12px) 48px}
+section{border-top:1px solid var(--line);padding:18px 0}
+h2{font-size:18px;margin:0 0 10px;display:flex;gap:10px;align-items:center}
+h2 b{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--red);color:#fff;font-size:15px}
+label.f{display:block;font-size:13px;color:var(--sub);margin:8px 0 4px}
+select,input[type=text]{width:100%;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+button,.btn{font:inherit;font-size:15px;font-weight:700;min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+.primary{background:var(--red);border-color:var(--red);color:#fff}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+button:disabled{opacity:.4}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
+.chips button{flex:none;min-height:40px;font-size:14px;padding:6px 12px}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.note{font-size:13px;color:var(--sub);margin:6px 0 0}
+.stage{position:relative;background:#000;border-radius:12px;overflow:hidden;touch-action:none;aspect-ratio:4/3}
+.stage canvas,.stage video,.stage svg{position:absolute;inset:0;width:100%;height:100%}
+.stage video{object-fit:cover}
+.empty{position:absolute;inset:0;display:grid;place-items:center;color:#bbb;font-size:14px;text-align:center;padding:20px}
+.tools{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center}
+.tools button{min-height:40px;padding:6px 12px;font-size:14px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--sub);margin-top:6px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;vertical-align:-1px}
+.result{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.card{background:var(--panel);border-radius:12px;padding:12px 14px}
+.card .k{font-size:12px;color:var(--sub)}
+.card .v{font-size:clamp(28px,8vw,40px);font-weight:800;line-height:1.1;white-space:nowrap}
+.verdict.open{color:var(--ok)}.verdict.tight{color:var(--red)}.verdict.std{color:var(--ink)}.verdict.none{color:var(--sub);font-size:22px}
+.warn{color:var(--warn);font-size:13px;margin-top:6px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scroll{overflow-x:auto}
+.dialog{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;place-items:center;padding:16px;z-index:9}
+.dialog.on{display:grid}
+.dialog div{background:var(--bg);border-radius:14px;padding:18px;max-width:420px;width:100%}
+textarea{width:100%;height:160px;font:12px/1.4 ui-monospace,monospace;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}
+.total{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<header>
+  <h1>釘チェッカー MVP</h1>
+  <p>精度検証用の試作版。撮影した盤面で釘の間隔比を測ります。</p>
+</header>
+<main>
+  <section>
+    <h2><b>0</b>機種と測定箇所</h2>
+    <label class="f" for="model">機種（ガイド）</label>
+    <select id="model"></select>
+    <label class="f">測定箇所</label>
+    <div class="chips" id="points"></div>
+    <p class="note" id="pointDesc"></p>
+    <label class="f" for="tag">台番号メモ（同じ台の繰り返し測定をまとめる）</label>
+    <input type="text" id="tag" placeholder="例：A店 125番" autocomplete="off">
+  </section>
+
+  <section>
+    <h2><b>1</b>撮影</h2>
+    <div class="row">
+      <label class="btn primary" for="file">カメラで撮影／写真を選ぶ</label>
+      <input type="file" id="file" accept="image/*" capture="environment" hidden>
+      <button id="liveBtn">ライブガイドで撮影</button>
+    </div>
+    <p class="note">2本の釘が画面の中央に、正面から大きく写るように撮ってください。ガラスの反射は少し角度をつけると減ります。</p>
+    <div class="stage" id="liveStage" hidden>
+      <video id="video" playsinline muted></video>
+      <svg viewBox="0 0 400 300" preserveAspectRatio="none" aria-hidden="true">
+        <line x1="0" y1="150" x2="400" y2="150" stroke="#fff" stroke-opacity=".5" stroke-dasharray="6 6"/>
+        <circle cx="160" cy="150" r="22" fill="none" stroke="#e4002b" stroke-width="2.5"/>
+        <circle cx="240" cy="150" r="22" fill="none" stroke="#e4002b" stroke-width="2.5"/>
+        <text x="200" y="40" fill="#fff" font-size="14" text-anchor="middle">2本の釘を赤い円に合わせる</text>
+      </svg>
+    </div>
+    <div class="row" id="liveCtl" hidden style="margin-top:8px">
+      <button class="primary" id="shot">撮影する</button>
+      <button id="liveStop">やめる</button>
+    </div>
+    <p class="note" id="liveMsg"></p>
+  </section>
+
+  <section>
+    <h2><b>2</b>測定</h2>
+    <div class="stage" id="measStage">
+      <canvas id="cv"></canvas>
+      <div class="empty" id="emptyMsg">撮影すると、ここに盤面が表示されます</div>
+    </div>
+    <div class="tools">
+      <button data-z="1">全体</button><button data-z="2">2倍</button><button data-z="4">4倍</button><button data-z="8">8倍</button>
+      <button id="center">マーカーを中央へ</button>
+    </div>
+    <div class="legend">
+      <span><i style="background:#9aa3ae"></i>①左釘の外側 ④右釘の外側</span>
+      <span><i style="background:#e4002b"></i>②左釘の内側 ③右釘の内側</span>
+    </div>
+    <p class="note">マーカーをドラッグして釘頭の端に合わせます。ドラッグ中は左上に拡大ルーペが出ます。背景をドラッグすると画面が動きます。</p>
+  </section>
+
+  <section>
+    <h2><b>3</b>結果</h2>
+    <div class="result">
+      <div class="card"><div class="k">間隔比（内側間隔 ÷ 釘頭径）</div><div class="v" id="ratio">—</div></div>
+      <div class="card"><div class="k">判定（この箇所）</div><div class="v verdict none" id="verdict">基準なし</div></div>
+    </div>
+    <div class="warn" id="qWarn"></div>
+    <p class="note" id="zNote"></p>
+    <div class="row" style="margin-top:10px"><button class="primary" id="save" disabled>この測定を記録</button></div>
+    <div class="card" style="margin-top:12px">
+      <div class="k">総合判定（この台番号の各箇所の最新記録 × 重み）</div>
+      <div class="total"><div class="v" id="total">—</div><span class="note" id="totalNote"></span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2><b>4</b>記録と再現性</h2>
+    <p class="note">同じ台を何度も測って、ばらつき（標準偏差）が開け締めの差より十分小さいかを確認します。ここがMVPの合否ラインです。</p>
+    <div class="scroll"><table id="groups"><thead><tr><th>台番号</th><th>箇所</th><th class="n">回数</th><th class="n">平均</th><th class="n">標準偏差</th><th></th></tr></thead><tbody></tbody></table></div>
+    <h3 style="font-size:15px;margin:18px 0 6px">基準値</h3>
+    <div class="scroll"><table id="bases"><thead><tr><th>箇所</th><th class="n">基準平均</th><th class="n">ばらつき</th><th class="n">台数</th><th></th></tr></thead><tbody></tbody></table></div>
+    <p class="note">「基準に追加」で、その台の平均値を基準データに入れます。標準的な台を数台入れると判定が出ます。</p>
+    <h3 style="font-size:15px;margin:18px 0 6px">測定履歴</h3>
+    <div class="scroll"><table id="hist"><thead><tr><th>日時</th><th>台番号</th><th>箇所</th><th class="n">間隔比</th><th></th></tr></thead><tbody></tbody></table></div>
+    <div class="row" style="margin-top:10px"><button id="csv">CSVを表示</button><button id="clear">記録をすべて消す</button></div>
+  </section>
+</main>
+
+<div class="dialog" id="dlg"><div>
+  <p id="dlgText" style="margin-top:0"></p>
+  <textarea id="dlgArea" hidden readonly></textarea>
+  <div class="row" style="justify-content:flex-end;margin-top:10px"><button id="dlgCopy" hidden>コピー</button><button id="dlgNo">閉じる</button><button class="primary" id="dlgYes" hidden>実行</button></div>
+</div></div>
+
+<script>
+{
+const GUIDES = [{
+  modelId: 'sample-board', name: 'サンプル盤面（汎用・検証用）', status: 'provisional',
+  points: [
+    {id: 'heso', label: 'ヘソ', weight: 0.45, desc: 'スタートチャッカー真上の2本。最重要。'},
+    {id: 'jump', label: 'ジャンプ', weight: 0.15, desc: 'ヘソ横で玉を跳ねさせる釘と隣の釘。'},
+    {id: 'michi', label: '道釘', weight: 0.15, desc: '風車からヘソへ玉を運ぶ道の一番狭い所。'},
+    {id: 'yori', label: '寄り', weight: 0.10, desc: '風車付近の2本セット（ハカマ）。'},
+    {id: 'warp', label: 'ワープ入口', weight: 0.15, desc: 'ステージへ通じるワープ入口の両側。'}
+  ]
+}];
+const KEY = 'kugi-mvp-v1';
+let mem = {records: [], baselines: {}};
+try { const s = localStorage.getItem(KEY); if (s) mem = JSON.parse(s); } catch (e) {}
+const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(mem)); } catch (e) {} };
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let model = GUIDES[0], point = model.points[0];
+
+$('model').innerHTML = GUIDES.map((g, i) => `<option value="${i}">${esc(g.name)}</option>`).join('');
+const drawChips = () => {
+  $('points').innerHTML = model.points.map(p => `<button data-p="${p.id}" aria-pressed="${p.id === point.id}">${esc(p.label)}</button>`).join('');
+  $('pointDesc').textContent = `${point.desc}（総合判定の重み ${point.weight}）`;
+};
+$('points').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; point = model.points.find(p => p.id === b.dataset.p); drawChips(); compute(); });
+$('model').addEventListener('change', e => { model = GUIDES[+e.target.value]; point = model.points[0]; drawChips(); compute(); });
+try { $('tag').value = localStorage.getItem(KEY + '-tag') || ''; } catch (e) {}
+$('tag').addEventListener('input', () => { try { localStorage.setItem(KEY + '-tag', $('tag').value); } catch (e) {} renderTotal(); });
+
+/* ---------- 撮影 ---------- */
+const img = new Image();
+let hasImg = false;
+$('file').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const url = URL.createObjectURL(f);
+  img.onload = () => { hasImg = true; resetView(); placeMarkers(); compute(); };
+  img.src = url; e.target.value = '';
+});
+let stream = null;
+$('liveBtn').addEventListener('click', async () => {
+  $('liveMsg').textContent = '';
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment', width: {ideal: 3840}, height: {ideal: 2160}}, audio: false});
+    $('video').srcObject = stream; await $('video').play();
+    $('liveStage').hidden = false; $('liveCtl').hidden = false;
+  } catch (err) {
+    $('liveMsg').textContent = 'この表示環境ではライブカメラが使えません。「カメラで撮影／写真を選ぶ」を使ってください（中央に釘2本を大きく写す）。';
+  }
+});
+const stopLive = () => { if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; $('liveStage').hidden = true; $('liveCtl').hidden = true; };
+$('liveStop').addEventListener('click', stopLive);
+$('shot').addEventListener('click', () => {
+  const v = $('video'), c = document.createElement('canvas');
+  c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0);
+  img.onload = () => { hasImg = true; resetView(); placeMarkers(true); compute(); };
+  img.src = c.toDataURL('image/jpeg', 0.95); stopLive();
+});
+
+/* ---------- 測定キャンバス ---------- */
+const cv = $('cv'), ctx = cv.getContext('2d');
+let W = 0, H = 0, dpr = 1, scale = 1, fit = 1, ox = 0, oy = 0;
+const NAMES = ['①', '②', '③', '④'], COLS = ['#9aa3ae', '#e4002b', '#e4002b', '#9aa3ae'];
+let mk = [];
+const size = () => { const r = cv.getBoundingClientRect(); dpr = window.devicePixelRatio || 1; W = r.width; H = r.height; cv.width = W * dpr; cv.height = H * dpr; draw(); };
+const ro = new ResizeObserver(size); ro.observe(cv);
+const resetView = () => { fit = Math.min(W / img.width, H / img.height); scale = fit; ox = (W - img.width * scale) / 2; oy = (H - img.height * scale) / 2; $('emptyMsg').hidden = true; };
+const toS = p => ({x: p.x * scale + ox, y: p.y * scale + oy});
+const toI = (x, y) => ({x: (x - ox) / scale, y: (y - oy) / scale});
+const placeMarkers = (live) => {
+  const cx = img.width / 2, cy = img.height / 2, w = img.width * (live ? 0.055 : 0.04);
+  mk = [-1.5, -0.5, 0.5, 1.5].map(k => ({x: cx + k * w, y: cy}));
+};
+$('center').addEventListener('click', () => { if (!hasImg) return; const c = toI(W / 2, H / 2), w = 40 / scale; mk = [-1.5, -0.5, 0.5, 1.5].map(k => ({x: c.x + k * w, y: c.y})); compute(); });
+document.querySelectorAll('[data-z]').forEach(b => b.addEventListener('click', () => {
+  if (!hasImg) return;
+  const c = mk.length ? {x: (mk[1].x + mk[2].x) / 2, y: (mk[1].y + mk[2].y) / 2} : toI(W / 2, H / 2);
+  scale = fit * +b.dataset.z; ox = W / 2 - c.x * scale; oy = H / 2 - c.y * scale; draw();
+}));
+
+let drag = null, loupe = null;
+cv.addEventListener('pointerdown', e => {
+  if (!hasImg) return;
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let best = -1, bd = 26;
+  mk.forEach((m, i) => { const s = toS(m), d = Math.hypot(s.x - x, s.y - (y - 0)); if (d < bd) { bd = d; best = i; } });
+  cv.setPointerCapture(e.pointerId);
+  drag = best >= 0 ? {kind: 'mk', i: best, dx: toS(mk[best]).x - x, dy: toS(mk[best]).y - y} : {kind: 'pan', x, y, ox, oy};
+});
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (drag.kind === 'mk') { mk[drag.i] = toI(x + drag.dx, y + drag.dy); loupe = drag.i; compute(); }
+  else { ox = drag.ox + x - drag.x; oy = drag.oy + y - drag.y; draw(); }
+});
+const end = () => { drag = null; loupe = null; draw(); };
+cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+cv.addEventListener('wheel', e => {
+  if (!hasImg) return; e.preventDefault();
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, p = toI(x, y);
+  scale = Math.max(fit, Math.min(fit * 16, scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); ox = x - p.x * scale; oy = y - p.y * scale; draw();
+}, {passive: false});
+
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  if (!hasImg) return;
+  ctx.imageSmoothingEnabled = scale < 2;
+  ctx.drawImage(img, ox, oy, img.width * scale, img.height * scale);
+  if (mk.length !== 4) return;
+  const a = toS(mk[0]), b = toS(mk[3]);
+  ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.setLineDash([5, 5]); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
+  const ang = Math.atan2(b.y - a.y, b.x - a.x), nx = -Math.sin(ang), ny = Math.cos(ang);
+  mk.forEach((m, i) => {
+    const s = toS(m);
+    ctx.strokeStyle = COLS[i]; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(s.x - nx * 30, s.y - ny * 30); ctx.lineTo(s.x + nx * 30, s.y + ny * 30); ctx.stroke();
+    ctx.beginPath(); ctx.arc(s.x, s.y, 5, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = COLS[i]; ctx.font = 'bold 14px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(NAMES[i], s.x - nx * 42, s.y - ny * 42 + 5);
+  });
+  if (loupe !== null) {
+    const m = mk[loupe], R = Math.min(70, W / 5), z = Math.max(scale * 4, 4), cx = R + 10, cy = R + 10;
+    ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
+    ctx.fillStyle = '#000'; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(img, m.x - R / z, m.y - R / z, 2 * R / z, 2 * R / z, cx - R, cy - R, 2 * R, 2 * R);
+    ctx.strokeStyle = COLS[loupe]; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(cx - nx * R, cy - ny * R); ctx.lineTo(cx + nx * R, cy + ny * R); ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+
+/* ---------- 計算 ---------- */
+let current = null;
+const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+const sd = a => a.length < 2 ? 0 : Math.sqrt(a.reduce((s, v) => s + (v - mean(a)) ** 2, 0) / (a.length - 1));
+const bKey = () => `${model.modelId}:${point.id}`;
+const judge = (r, base) => {
+  if (!base || base.n < 1) return {cls: 'none', text: '基準なし', z: null};
+  const z = (r - base.mean) / Math.max(base.sd, 0.02);
+  if (z >= 0.8) return {cls: 'open', text: '開け', z};
+  if (z <= -0.8) return {cls: 'tight', text: '締め', z};
+  return {cls: 'std', text: '標準', z};
+};
+function compute() {
+  draw();
+  if (!hasImg || mk.length !== 4) { $('save').disabled = true; return; }
+  const ux = mk[3].x - mk[0].x, uy = mk[3].y - mk[0].y, L = Math.hypot(ux, uy) || 1;
+  const s = mk.map(m => ((m.x - mk[0].x) * ux + (m.y - mk[0].y) * uy) / L);
+  const dL = s[1] - s[0], gap = s[2] - s[1], dR = s[3] - s[2];
+  $('qWarn').textContent = '';
+  if (dL <= 0 || gap <= 0 || dR <= 0) { current = null; $('ratio').textContent = '—'; $('save').disabled = true; $('qWarn').textContent = 'マーカーの並びが①②③④の順になっていません。'; return; }
+  const ratio = gap / ((dL + dR) / 2);
+  const diff = Math.abs(dL - dR) / ((dL + dR) / 2);
+  if (diff > 0.12) $('qWarn').textContent = `左右の釘頭径が${Math.round(diff * 100)}%違います。斜め撮りか、マーカーのずれの可能性があります。`;
+  if ((dL + dR) / 2 < 12) $('qWarn').textContent += ' 釘頭が小さく写っています（径12px未満）。もっと寄って撮ると精度が上がります。';
+  current = {ratio, dL, dR, gap};
+  $('ratio').textContent = ratio.toFixed(3);
+  const j = judge(ratio, mem.baselines[bKey()]);
+  $('verdict').className = 'v verdict ' + j.cls; $('verdict').textContent = j.text;
+  $('zNote').textContent = j.z === null ? '基準データが未登録です。標準的な台を測って「基準に追加」すると判定が出ます。' : `基準からのずれ：${j.z >= 0 ? '+' : ''}${j.z.toFixed(2)}σ（±0.8σを超えると開け／締め）`;
+  $('save').disabled = false;
+}
+
+/* ---------- 記録 ---------- */
+$('save').addEventListener('click', () => {
+  if (!current) return;
+  mem.records.unshift({t: Date.now(), tag: $('tag').value.trim() || '（無記名）', model: model.modelId, point: point.id, ratio: +current.ratio.toFixed(4)});
+  persist(); render();
+  $('save').textContent = '記録しました'; setTimeout(() => { $('save').textContent = 'この測定を記録'; }, 1200);
+});
+const pLabel = id => (model.points.find(p => p.id === id) || {label: id}).label;
+function groups() {
+  const g = {};
+  mem.records.filter(r => r.model === model.modelId).forEach(r => { const k = r.tag + '\u0000' + r.point; (g[k] = g[k] || {tag: r.tag, point: r.point, v: []}).v.push(r.ratio); });
+  return Object.values(g);
+}
+function renderTotal() {
+  const tag = $('tag').value.trim() || '（無記名）';
+  let ws = 0, acc = 0, used = [];
+  model.points.forEach(p => {
+    const r = mem.records.find(x => x.model === model.modelId && x.tag === tag && x.point === p.id);
+    const b = mem.baselines[`${model.modelId}:${p.id}`];
+    if (!r || !b) return;
+    const z = (r.ratio - b.mean) / Math.max(b.sd, 0.02);
+    acc += p.weight * Math.max(-3, Math.min(3, z)); ws += p.weight; used.push(p.label);
+  });
+  if (!ws) { $('total').textContent = '—'; $('totalNote').textContent = '記録と基準がそろった箇所がまだありません'; return; }
+  const sc = Math.round(acc / ws / 3 * 100);
+  $('total').textContent = `${sc > 0 ? '+' : ''}${sc}`;
+  $('totalNote').textContent = `${sc >= 27 ? '開け' : sc <= -27 ? '締め' : '標準'}寄り（−100〜+100、対象：${used.join('・')}）`;
+}
+function render() {
+  $('groups').tBodies[0].innerHTML = groups().map((g, i) => `<tr><td>${esc(g.tag)}</td><td>${esc(pLabel(g.point))}</td><td class="n">${g.v.length}</td><td class="n">${mean(g.v).toFixed(3)}</td><td class="n">${g.v.length > 1 ? sd(g.v).toFixed(3) : '—'}</td><td><button data-add="${i}">基準に追加</button></td></tr>`).join('') || '<tr><td colspan="6" class="note">まだ記録がありません</td></tr>';
+  $('bases').tBodies[0].innerHTML = model.points.map(p => { const b = mem.baselines[`${model.modelId}:${p.id}`]; return b ? `<tr><td>${esc(p.label)}</td><td class="n">${b.mean.toFixed(3)}</td><td class="n">${b.sd.toFixed(3)}</td><td class="n">${b.n}</td><td><button data-rm="${p.id}">リセット</button></td></tr>` : ''; }).join('') || '<tr><td colspan="5" class="note">基準は未登録です</td></tr>';
+  $('hist').tBodies[0].innerHTML = mem.records.slice(0, 50).map((r, i) => `<tr><td>${new Date(r.t).toLocaleString('ja-JP', {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'})}</td><td>${esc(r.tag)}</td><td>${esc(pLabel(r.point))}</td><td class="n">${r.ratio.toFixed(3)}</td><td><button data-del="${i}" aria-label="削除">×</button></td></tr>`).join('') || '<tr><td colspan="5" class="note">まだ記録がありません</td></tr>';
+  compute(); renderTotal();
+}
+$('groups').addEventListener('click', e => {
+  const b = e.target.closest('[data-add]'); if (!b) return;
+  const g = groups()[+b.dataset.add], k = `${model.modelId}:${g.point}`;
+  const b0 = mem.baselines[k] || {vals: []}; b0.vals = (b0.vals || []).concat([mean(g.v)]);
+  b0.n = b0.vals.length; b0.mean = mean(b0.vals);
+  b0.sd = b0.n > 1 ? sd(b0.vals) : Math.max(sd(g.v), 0.03);
+  mem.baselines[k] = b0; persist(); render();
+});
+$('bases').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (!b) return; delete mem.baselines[`${model.modelId}:${b.dataset.rm}`]; persist(); render(); });
+$('hist').addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (!b) return; mem.records.splice(+b.dataset.del, 1); persist(); render(); });
+
+const dlg = (text, opts = {}) => {
+  $('dlgText').textContent = text; $('dlgArea').hidden = !opts.area; $('dlgArea').value = opts.area || '';
+  $('dlgCopy').hidden = !opts.area; $('dlgYes').hidden = !opts.yes; $('dlgYes').onclick = () => { opts.yes(); $('dlg').classList.remove('on'); };
+  $('dlg').classList.add('on');
+};
+$('dlgNo').addEventListener('click', () => $('dlg').classList.remove('on'));
+$('dlgCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('dlgArea').value); $('dlgCopy').textContent = 'コピーしました'; } catch (e) { $('dlgArea').select(); $('dlgCopy').textContent = '選択しました'; } setTimeout(() => { $('dlgCopy').textContent = 'コピー'; }, 1500); });
+$('csv').addEventListener('click', () => {
+  const rows = [['日時', '台番号', '機種', '箇所', '間隔比']].concat(mem.records.map(r => [new Date(r.t).toISOString(), r.tag, r.model, pLabel(r.point), r.ratio]));
+  dlg('測定履歴のCSVです。Excelに貼り付けて分析できます。', {area: rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')});
+});
+$('clear').addEventListener('click', () => dlg('記録と基準をすべて消します。元に戻せません。', {yes: () => { mem = {records: [], baselines: {}}; persist(); render(); }}));
+
+drawChips(); render();
+}
+</script>
+</body>
